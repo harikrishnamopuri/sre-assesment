@@ -1,0 +1,203 @@
+# ============================================================
+# Service Account (IRSA enabled for EKS)
+# ============================================================
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: document-service-sa
+  namespace: default
+  annotations:
+    eks.amazonaws.com/role-arn: arn:aws:iam::123456789012:role/document-service-irsa-role
+---
+# ============================================================
+# ConfigMap for Application Configuration
+# ============================================================
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: document-service-config
+  namespace: default
+data:
+  aws-region: "us-east-1"
+  storage-bucket: "document-service-storage"
+  cache-host: "redis.document.internal"
+---
+# ============================================================
+# Secrets (Example – replace values or use AWS Secrets Manager)
+# ============================================================
+apiVersion: v1
+kind: Secret
+metadata:
+  name: document-service-secrets
+  namespace: default
+type: Opaque
+stringData:
+  DB_PASSWORD: "change-me"
+  REDIS_PASSWORD: "change-me"
+---
+# ============================================================
+# Deployment: Document Service
+# ============================================================
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: document-service
+  namespace: default
+  labels:
+    app: document-service
+    version: v1
+spec:
+  replicas: 2 
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels:
+      app: document-service
+  template:
+    metadata:
+      labels:
+        app: document-service
+        version: v1
+    spec:
+      serviceAccountName: document-service-sa
+
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        fsGroup: 1000
+
+      containers:
+      - name: document-service
+        image: 123456789012.dkr.ecr.us-east-1.amazonaws.com/document-service:latest
+        imagePullPolicy: Always
+
+        ports:
+        - containerPort: 8000
+          name: http
+          protocol: TCP
+
+        env:
+        - name: PORT
+          value: "8000"
+
+        - name: AWS_REGION
+          valueFrom:
+            configMapKeyRef:
+              name: document-service-config
+              key: aws-region
+
+        - name: STORAGE_TYPE
+          value: "s3"   # TODO: s3 | dynamodb | rds
+
+        - name: STORAGE_BUCKET
+          valueFrom:
+            configMapKeyRef:
+              name: document-service-config
+              key: storage-bucket
+
+        - name: CACHE_HOST
+          valueFrom:
+            configMapKeyRef:
+              name: document-service-config
+              key: cache-host
+
+        - name: CACHE_PORT
+          value: "6379"
+
+        envFrom:
+        - secretRef:
+            name: document-service-secrets
+
+        resources:
+          requests:
+            memory: "256Mi"
+            cpu: "250m"
+          limits:
+            memory: "512Mi"
+            cpu: "500m"
+
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: http
+          initialDelaySeconds: 30
+          periodSeconds: 10
+          timeoutSeconds: 5
+          failureThreshold: 3
+
+        readinessProbe:
+          httpGet:
+            path: /health
+            port: http
+          initialDelaySeconds: 10
+          periodSeconds: 5
+          timeoutSeconds: 3
+          failureThreshold: 3
+
+        lifecycle:
+          preStop:
+            exec:
+              command: ["sh", "-c", "sleep 10"]
+
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop:
+            - ALL
+---
+# ============================================================
+# Service: Internal Cluster Access
+# ============================================================
+apiVersion: v1
+kind: Service
+metadata:
+  name: document-service
+  namespace: default
+  labels:
+    app: document-service
+spec:
+  type: ClusterIP  # TODO: Change to LoadBalancer / Ingress
+  selector:
+    app: document-service
+  ports:
+  - name: http
+    port: 80
+    targetPort: 8000
+    protocol: TCP
+---
+# ============================================================
+# Horizontal Pod Autoscaler (Optional but Recommended)
+# ============================================================
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: document-service-hpa
+  namespace: default
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: document-service
+  minReplicas: 2
+  maxReplicas: 10
+  metrics:
+  - type: Resource
+    resource:
+      name: cpu
+      target:
+        type: Utilization
+        averageUtilization: 70
+---
+# ============================================================
+# Pod Disruption Budget (High Availability)
+# ============================================================
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: document-service-pdb
+  namespace: default
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: document-service
