@@ -1,0 +1,29 @@
+# Default values for fluent-bit chart.
+replicaCount: 1
+
+image:
+  repository: fluent/fluent-bit
+  tag: 2.1
+  pullPolicy: IfNotPresent
+
+serviceAccount:
+  # Name of the ServiceAccount to create. If empty, fullname will be used.
+  name: ""
+  namespace: kube-system
+  # Set the eks.amazonaws.com/role-arn annotation to the IRSA role arn (populated from Terraform output).
+  annotations: {}
+
+aws:
+  region: us-east-1
+
+cloudwatch:
+  # CloudWatch log group & stream prefix
+  logGroupName: "/aws/eks/fluent-bit"
+  logStreamPrefix: "from-fluent-bit-"
+
+resources: {}
+nodeSelector: {}
+tolerations:
+  - key: node-role.kubernetes.io/master
+    operator: Exists
+    effect: NoSchedule

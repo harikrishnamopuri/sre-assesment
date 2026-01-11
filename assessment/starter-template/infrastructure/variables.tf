@@ -128,3 +128,19 @@ variable "redis_port" {
 variable "redis_replica_count" {
   default = 1
 }
+
+######################################
+# Fluent Bit / IRSA variables
+######################################
+
+variable "fluentbit_namespace" {
+  description = "Kubernetes namespace for Fluent Bit service account"
+  type        = string
+  default     = "kube-system"
+}
+
+variable "fluentbit_service_account" {
+  description = "Kubernetes ServiceAccount name for Fluent Bit (IRSA)"
+  type        = string
+  default     = "fluent-bit"
+}
